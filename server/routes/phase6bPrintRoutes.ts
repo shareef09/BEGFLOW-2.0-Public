@@ -57,6 +57,7 @@ export function createPhase6bPrintRouter(
   const requireAuth = createRequireAuth(store);
 
   const bridgeLimiter = createRateLimiter({
+    namespace: 'print-bridge-poll',
     windowMs: 60_000,
     maxRequests: options.bridgePollMaxRequests ?? 120,
   });
