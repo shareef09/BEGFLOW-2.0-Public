@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           migrations=(db/migrations/*.sql)
-          if [ "${#migrations[@]}" -ne 18 ]; then
+          if [ "${#migrations[@]}" -ne 19 ]; then
             echo "Expected exactly 19 migrations; found ${#migrations[@]}."
             printf '%s\n' "${migrations[@]}"
             exit 1
