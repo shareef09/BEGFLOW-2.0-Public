@@ -60,20 +60,23 @@ interface RateBucket {
   resetAt: number;
 }
 
-const memoryBuckets = new Map<string, RateBucket>();
-
 /** Hashes the limiter namespace and client address so raw IP addresses are never persisted. */
 export function createRateLimitKeyHash(namespace: string, clientAddress: string): string {
   return crypto.createHash('sha256').update(namespace).update('\0').update(clientAddress).digest('hex');
 }
 
-function consumeMemoryRateLimit(key: string, now: number, windowMs: number): RateBucket {
-  const existing = memoryBuckets.get(key);
+function consumeMemoryRateLimit(
+  buckets: Map<string, RateBucket>,
+  key: string,
+  now: number,
+  windowMs: number,
+): RateBucket {
+  const existing = buckets.get(key);
   if (!existing || existing.resetAt <= now) {
     const bucket = { count: 1, resetAt: now + windowMs };
-    memoryBuckets.set(key, bucket);
-    if (memoryBuckets.size > 10_000) {
-      for (const [storedKey, value] of memoryBuckets) {
+    buckets.set(key, bucket);
+    if (buckets.size > 10_000) {
+      for (const [storedKey, value] of buckets) {
         if (value.resetAt <= now) memoryBuckets.delete(storedKey);
       }
     }
@@ -95,6 +98,8 @@ export function createRateLimiter(options: {
   namespace?: string;
 }) {
   const namespace = options.namespace ?? 'default';
+  // Isolated fallback buckets preserve test/demo isolation when no shared DB is configured.
+  const memoryBuckets = new Map<string, RateBucket>();
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const now = Date.now();
     const clientAddress = req.ip || req.socket.remoteAddress || 'unknown';
@@ -135,7 +140,7 @@ export function createRateLimiter(options: {
           );
         }
       } else {
-        const bucket = consumeMemoryRateLimit(keyHash, now, options.windowMs);
+        const bucket = consumeMemoryRateLimit(memoryBuckets, keyHash, now, options.windowMs);
         count = bucket.count;
         resetAt = bucket.resetAt;
       }
