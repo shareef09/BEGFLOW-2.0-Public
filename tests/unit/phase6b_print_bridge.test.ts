@@ -267,8 +267,9 @@ describe('BEGFLOW 2.0 — Phase 6B Print Bridge Unit Suite', () => {
   it('6. verifies migration 0018 is strictly additive, idempotent, preserves 0001..0017, and enforces FORCE RLS', () => {
     const migDir = path.resolve(process.cwd(), 'db/migrations');
     const files = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
-    assert.equal(files.length, 18, 'Expected 18 migrations (0001..0018)');
-    assert.ok(files.at(-1)?.startsWith('0018_'));
+    assert.equal(files.length, 19, 'Expected 19 migrations (0001..0019)');
+    assert.ok(files.some((file) => file.startsWith('0018_phase6b_print_bridge_foundation')));
+    assert.ok(files.at(-1)?.startsWith('0019_'));
 
     const sql = fs.readFileSync(path.join(migDir, '0018_phase6b_print_bridge_foundation.sql'), 'utf8');
     assert.match(sql, /'PROCESSING'/);
