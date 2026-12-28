@@ -40,11 +40,12 @@ const TENANT_AND_AUDIT_RLS_TABLES = [
   'audit_logs',
 ] as const;
 
-// Complete set of all 18 RLS-enabled tables (16 tenant/audit + 2 platform-only).
+// Complete set of all 19 RLS-enabled tables (16 tenant/audit + 2 platform-only + shared rate-limit buckets).
 const EXPECTED_RLS_TABLES = [
   ...TENANT_AND_AUDIT_RLS_TABLES,
   'backup_runs',
   'ai_diagnostic_reports',
+  'rate_limit_buckets',
 ].sort();
 
 // Tenant tables where begflow_app holds SELECT/INSERT/UPDATE (DELETE granted ONLY on
@@ -87,7 +88,7 @@ describe('BEGFLOW Real PostgreSQL RLS Isolation Suite', { skip: skipReason }, ()
     await closeAppPool();
   });
 
-  it('1. verifies unprivileged role, ENABLE+FORCE RLS on all 18 tables, 8 RBAC roles, fail-closed unset/empty/malformed tenant_id, and privilege denials', async () => {
+  it('1. verifies unprivileged role, ENABLE+FORCE RLS on all 19 tables, 8 RBAC roles, fail-closed unset/empty/malformed tenant_id, and privilege denials', async () => {
     const pool = new Pool({ connectionString: databaseUrl });
     const client = await pool.connect();
     try {
@@ -100,7 +101,7 @@ describe('BEGFLOW Real PostgreSQL RLS Isolation Suite', { skip: skipReason }, ()
       assert.equal(roleCheck.rows[0]?.rolbypassrls, false, 'Runtime role must NOT have BYPASSRLS');
       assert.equal(roleCheck.rows[0]?.rolinherit, false, 'Runtime role must NOT have INHERIT');
 
-      // 2. Verify all 18 expected tables exist with BOTH ENABLE and FORCE ROW LEVEL SECURITY
+      // 2. Verify all 19 expected tables exist with BOTH ENABLE and FORCE ROW LEVEL SECURITY
       const rlsFlags = await client.query(
         `SELECT c.relname AS table_name, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c
@@ -109,7 +110,7 @@ describe('BEGFLOW Real PostgreSQL RLS Isolation Suite', { skip: skipReason }, ()
          ORDER BY c.relname`,
         [EXPECTED_RLS_TABLES],
       );
-      assert.equal(rlsFlags.rows.length, EXPECTED_RLS_TABLES.length, 'All 18 expected RLS tables must exist');
+      assert.equal(rlsFlags.rows.length, EXPECTED_RLS_TABLES.length, 'All 19 expected RLS tables must exist');
       for (const row of rlsFlags.rows) {
         assert.equal(row.relrowsecurity, true, `${row.table_name} must have ENABLE ROW LEVEL SECURITY`);
         assert.equal(row.relforcerowsecurity, true, `${row.table_name} must have FORCE ROW LEVEL SECURITY`);
@@ -213,6 +214,33 @@ describe('BEGFLOW Real PostgreSQL RLS Isolation Suite', { skip: skipReason }, ()
       }
     } finally {
       client.release();
+      await pool.end();
+    }
+  });
+
+  it('1B. verifies shared rate-limit buckets are FORCE-RLS protected and concurrent increments are atomic', async () => {
+    const pool = new Pool({ connectionString: databaseUrl, max: 12 });
+    const keyHash = crypto.createHash('sha256').update(crypto.randomUUID()).digest('hex');
+    const increment = () => pool.query(
+      `INSERT INTO rate_limit_buckets (key_hash, request_count, reset_at, updated_at)
+       VALUES ($1, 1, now() + interval '1 minute', now())
+       ON CONFLICT (key_hash) DO UPDATE
+       SET request_count = rate_limit_buckets.request_count + 1,
+           updated_at = now()
+       RETURNING request_count`,
+      [keyHash],
+    );
+    try {
+      const results = await Promise.all(Array.from({ length: 20 }, () => increment()));
+      const counts = results.map((r) => Number(r.rows[0]?.request_count)).sort((a, b) => a - b);
+      assert.deepEqual(counts, Array.from({ length: 20 }, (_, i) => i + 1));
+      const stored = await pool.query(
+        'SELECT request_count FROM rate_limit_buckets WHERE key_hash = $1',
+        [keyHash],
+      );
+      assert.equal(Number(stored.rows[0]?.request_count), 20);
+    } finally {
+      await pool.query('DELETE FROM rate_limit_buckets WHERE key_hash = $1', [keyHash]).catch(() => undefined);
       await pool.end();
     }
   });
