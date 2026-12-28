@@ -77,7 +77,7 @@ function consumeMemoryRateLimit(
     buckets.set(key, bucket);
     if (buckets.size > 10_000) {
       for (const [storedKey, value] of buckets) {
-        if (value.resetAt <= now) memoryBuckets.delete(storedKey);
+        if (value.resetAt <= now) buckets.delete(storedKey);
       }
     }
     return bucket;
