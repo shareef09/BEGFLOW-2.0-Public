@@ -70,10 +70,12 @@ export function createPhase2Router(store: CatalogStore, options: Phase2RouterOpt
   const requireAuth = createRequireAuth(store);
 
   const onboardingLimiter = createRateLimiter({
+    namespace: 'restaurant-onboarding',
     windowMs: 60_000,
     maxRequests: options.onboardingMaxRequests ?? 15,
   });
   const publicQrLimiter = createRateLimiter({
+    namespace: 'public-qr-menu',
     windowMs: 60_000,
     maxRequests: options.publicQrMaxRequests ?? 40,
   });
