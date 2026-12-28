@@ -7,6 +7,7 @@ on:
     paths:
       - "db/migrations/**"
       - "tests/rls/**"
+      - "tests/unit/**"
       - "server/**"
       - "package.json"
       - "package-lock.json"
