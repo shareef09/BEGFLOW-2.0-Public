@@ -55,7 +55,8 @@ export interface HealthReadinessResponse {
     transports: readonly PrinterTransport[];
   };
   backups: {
-    architecture: 'provider_independent_encrypted';
+    status: 'not_implemented';
+    configured: false;
     mode: BackupStorageMode;
     cloudProviderCommitted: false;
   };
