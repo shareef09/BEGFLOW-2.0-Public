@@ -1,0 +1,6 @@
+{
+  "name": "BEGFLOW 2.0",
+  "description": "Global multi-tenant QR-based restaurant ordering SaaS platform for restaurants worldwide.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

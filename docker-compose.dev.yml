@@ -1,0 +1,31 @@
+# Local Docker PostgreSQL for BEGFLOW 2.0 development and RLS testing (Option A).
+# Zero cloud resources, zero billing, zero external credentials required.
+# Windows 10/11 PowerShell: see docs/windows-docker-postgresql-setup.md or run .\scripts\windows-setup-pg.ps1
+# Linux/macOS:
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker compose -f docker-compose.dev.yml exec postgres pg_isready -U begflow_admin -d begflow_dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: begflow_dev_pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: begflow_dev
+      POSTGRES_USER: begflow_admin
+      POSTGRES_PASSWORD: ${POSTGRES_DEV_PASSWORD:-begflow_local_dev_only}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - begflow_pg_data:/var/lib/postgresql/data
+      - ./db/migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U begflow_admin -d begflow_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  begflow_pg_data:
