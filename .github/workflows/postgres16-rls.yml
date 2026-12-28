@@ -1,0 +1,113 @@
+name: PostgreSQL 16 RLS & Migration Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "db/migrations/**"
+      - "tests/rls/**"
+      - "server/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/postgres16-rls.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres16-rls-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  postgres16-rls:
+    name: PostgreSQL 16 FORCE RLS, migrations & integration checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: begflow_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d begflow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: begflow_test
+      PGUSER: postgres
+      PGPASSWORD: postgres_ci_password
+      BEGFLOW_APP_PASSWORD: begflow_ci_app_password
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create unprivileged runtime role
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'begflow_app') THEN
+              CREATE ROLE begflow_app LOGIN PASSWORD 'begflow_ci_app_password'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+          ALTER ROLE begflow_app WITH LOGIN PASSWORD 'begflow_ci_app_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          SQL
+
+      - name: Apply all database migrations in order
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          migrations=(db/migrations/*.sql)
+          if [ "${#migrations[@]}" -ne 18 ]; then
+            echo "Expected exactly 18 migrations; found ${#migrations[@]}."
+            printf '%s\n' "${migrations[@]}"
+            exit 1
+          fi
+          for migration in "${migrations[@]}"; do
+            echo "Applying ${migration}"
+            psql -v ON_ERROR_STOP=1 -f "${migration}"
+          done
+          echo "All 18 migrations applied."
+
+      - name: Verify runtime role is unprivileged
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper, rolbypassrls, rolinherit FROM pg_roles WHERE rolname = 'begflow_app';"
+          psql -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='begflow_app' AND NOT rolsuper AND NOT rolbypassrls AND NOT rolinherit) THEN RAISE EXCEPTION 'begflow_app role privilege check failed'; END IF; END \$\$;"
+
+      - name: Run PostgreSQL 16 RLS tests as begflow_app
+        env:
+          DATABASE_URL: postgres://begflow_app:begflow_ci_app_password@127.0.0.1:5432/begflow_test
+        run: npm run test:rls
+
+      - name: Run unit and integration tests
+        run: |
+          npm run test:unit
+          npm run test:integration
+
+      - name: Build and TypeScript checks
+        run: |
+          npm run lint
+          npm run build
