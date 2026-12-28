@@ -82,7 +82,7 @@ jobs:
           shopt -s nullglob
           migrations=(db/migrations/*.sql)
           if [ "${#migrations[@]}" -ne 18 ]; then
-            echo "Expected exactly 18 migrations; found ${#migrations[@]}."
+            echo "Expected exactly 19 migrations; found ${#migrations[@]}."
             printf '%s\n' "${migrations[@]}"
             exit 1
           fi
@@ -90,7 +90,7 @@ jobs:
             echo "Applying ${migration}"
             psql -v ON_ERROR_STOP=1 -f "${migration}"
           done
-          echo "All 18 migrations applied."
+          echo "All 19 migrations applied."
 
       - name: Verify runtime role is unprivileged
         run: |
