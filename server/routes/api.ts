@@ -91,7 +91,7 @@ apiRouter.get('/health/ready', async (req, res) => {
     },
   };
 
-  res.json(ok(req.requestId, payload));
+  res.status(database.reachable ? 200 : 503).json(ok(req.requestId, payload));
 });
 
 /**
