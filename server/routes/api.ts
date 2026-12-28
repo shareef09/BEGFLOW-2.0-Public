@@ -26,8 +26,8 @@ import type { ApiSuccessEnvelope, HealthReadinessResponse } from '../../shared/t
 
 export const apiRouter = Router();
 
-const standardLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 120 });
-const webhookLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+const standardLimiter = createRateLimiter({ namespace: 'api-standard', windowMs: 60_000, maxRequests: 120 });
+const webhookLimiter = createRateLimiter({ namespace: 'payment-webhooks', windowMs: 60_000, maxRequests: 60 });
 
 function ok<T>(requestId: string, data: T): ApiSuccessEnvelope<T> {
   return {
