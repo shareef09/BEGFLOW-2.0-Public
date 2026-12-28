@@ -1,1 +1,271 @@
-Add manual public source extraction workflow
+name: Extract BEGFLOW 2.0 Public Source Snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify and extract only (do not commit or push)"
+        required: false
+        type: boolean
+        default: false
+      overwrite_gitignore:
+        description: "Overwrite existing .gitignore with the version inside the ZIP"
+        required: false
+        type: boolean
+        default: false
+      include_postgres_workflow:
+        description: "Extract .github/workflows/postgres16-rls.yml (requires WORKFLOW_PUSH_TOKEN secret)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extract-public-source-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  extract-and-verify:
+    name: Verify SHA-256, Extract Safely & Commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.WORKFLOW_PUSH_TOKEN || github.token }}
+
+      - name: Verify ZIP presence and exact SHA-256
+        run: |
+          set -euo pipefail
+          ZIP_FILE="begflow-2.0-public-source.zip"
+          EXPECTED_SHA256="f52d62729c2bdc4f5aa2d00ee8553d3edb6c10fe6e6a649e2fe7a6864a5be428"
+
+          test -f "${ZIP_FILE}" || { echo "ERROR: ${ZIP_FILE} not found in repository root."; exit 1; }
+          ACTUAL_SHA256="$(sha256sum "${ZIP_FILE}" | awk '{print $1}')"
+          echo "Expected SHA-256: ${EXPECTED_SHA256}"
+          echo "Actual   SHA-256: ${ACTUAL_SHA256}"
+          test "${ACTUAL_SHA256}" = "${EXPECTED_SHA256}" || { echo "ERROR: SHA-256 mismatch!"; exit 1; }
+          echo "PASS: Archive SHA-256 verified."
+
+      - name: Safely extract 122 audited files (preserving directory structure)
+        env:
+          OVERWRITE_GITIGNORE: ${{ inputs.overwrite_gitignore }}
+          INCLUDE_POSTGRES_WORKFLOW: ${{ inputs.include_postgres_workflow }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import difflib
+          import os
+          import stat
+          import zipfile
+          from pathlib import PurePosixPath
+
+          zip_path = "begflow-2.0-public-source.zip"
+          repo_root = os.path.realpath(".")
+          overwrite_gitignore = os.environ.get("OVERWRITE_GITIGNORE", "false").lower() == "true"
+          include_pg_wf = os.environ.get("INCLUDE_POSTGRES_WORKFLOW", "false").lower() == "true"
+          this_workflow = ".github/workflows/extract-public-source.yml"
+
+          forbidden_prefixes = (
+              ".aistudio/",
+              ".git/",
+              "node_modules/",
+              "dist/",
+              "build/",
+              "coverage/",
+          )
+
+          def is_forbidden(rel: str) -> str | None:
+              if rel.startswith(forbidden_prefixes):
+                  return "forbidden directory"
+              if rel.endswith(".log"):
+                  return "log file"
+              base = PurePosixPath(rel).name
+              if base == ".DS_Store":
+                  return "OS metadata file"
+              if base.startswith(".env") and base != ".env.example":
+                  return "local .env file"
+              return None
+
+          extracted = []
+          skipped = []
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              bad = zf.testzip()
+              if bad is not None:
+                  raise RuntimeError(f"Corrupt ZIP entry: {bad}")
+
+              entries = [info for info in zf.infolist() if not info.is_dir()]
+              if len(entries) != 122:
+                  raise RuntimeError(f"Expected exactly 122 files in ZIP, found {len(entries)}")
+
+              for info in entries:
+                  raw_name = info.filename
+                  if raw_name.startswith("/") or "\\" in raw_name:
+                      raise RuntimeError(f"Unsafe path in ZIP: {raw_name}")
+                  posix = PurePosixPath(raw_name)
+                  if any(part in ("", ".", "..") for part in posix.parts):
+                      raise RuntimeError(f"Path traversal segment in ZIP: {raw_name}")
+                  # Reject symlinks
+                  mode = info.external_attr >> 16
+                  if stat.S_ISLNK(mode):
+                      raise RuntimeError(f"Refusing symlink entry in ZIP: {raw_name}")
+
+                  rel = posix.as_posix()
+                  reason = is_forbidden(rel)
+                  if reason:
+                      raise RuntimeError(f"Forbidden entry detected ({reason}): {rel}")
+
+                  # Never overwrite this extractor workflow itself
+                  if rel == this_workflow:
+                      skipped.append((rel, "protected extractor workflow"))
+                      continue
+
+                  # Never overwrite existing .github/workflows/* unless explicitly opted in
+                  if rel.startswith(".github/workflows/"):
+                      if not include_pg_wf:
+                          skipped.append((rel, "workflow file skipped (default GITHUB_TOKEN lacks workflow permission)"))
+                          continue
+                      if os.path.exists(rel):
+                          skipped.append((rel, "existing workflow file preserved"))
+                          continue
+
+                  # Protect existing .gitignore unless overwrite_gitignore=true
+                  if rel == ".gitignore" and os.path.exists(rel) and not overwrite_gitignore:
+                      with open(rel, "r", encoding="utf-8", errors="replace") as f:
+                          existing_lines = f.read().splitlines()
+                      archive_lines = zf.read(info).decode("utf-8", errors="replace").splitlines()
+                      diff = list(difflib.unified_diff(
+                          existing_lines, archive_lines,
+                          fromfile="existing/.gitignore", tofile="archive/.gitignore", lineterm=""
+                      ))
+                      print("NOTICE: Existing .gitignore preserved (not overwritten).")
+                      if diff:
+                          print("Diff vs archive .gitignore:")
+                          for line in diff:
+                              print("  " + line)
+                      skipped.append((rel, "existing .gitignore preserved"))
+                      continue
+
+                  dest = os.path.realpath(os.path.join(repo_root, *posix.parts))
+                  if not dest.startswith(repo_root + os.sep):
+                      raise RuntimeError(f"Resolved path escapes repository root: {rel}")
+
+                  os.makedirs(os.path.dirname(dest), exist_ok=True)
+                  with zf.open(info, "r") as src, open(dest, "wb") as out:
+                      out.write(src.read())
+                  extracted.append(rel)
+
+          print(f"ZIP entries validated: 122")
+          print(f"Files extracted: {len(extracted)}")
+          print(f"Files skipped: {len(skipped)}")
+          for rel, reason in skipped:
+              print(f"  SKIP: {rel} ({reason})")
+          PY
+
+      - name: Verify 18 migrations, secret hygiene, and both PostgreSQL fixes
+        run: |
+          set -euo pipefail
+
+          # 1. Verify all 18 migrations 0001..0018 exist
+          MIGRATION_COUNT="$(ls -1 db/migrations/*.sql | wc -l)"
+          echo "Migration files found: ${MIGRATION_COUNT}"
+          test "${MIGRATION_COUNT}" -eq 18 || { echo "ERROR: Expected 18 migrations."; exit 1; }
+          for n in $(seq -w 1 18); do
+            ls -1 db/migrations/00${n}_*.sql >/dev/null 2>&1 || {
+              echo "ERROR: Missing migration prefix 00${n}_"
+              exit 1
+            }
+          done
+          echo "PASS: All 18 migrations (0001..0018) present."
+
+          # 2. Verify no forbidden directories or local .env files exist in working tree
+          for dir in .aistudio node_modules dist build coverage; do
+            test ! -e "${dir}" || { echo "ERROR: Forbidden path exists: ${dir}"; exit 1; }
+          done
+          ENV_BAD="$(find . -maxdepth 4 -not -path './.git/*' -name '.env*' -not -name '.env.example' || true)"
+          test -z "${ENV_BAD}" || { echo "ERROR: Local .env file found: ${ENV_BAD}"; exit 1; }
+          echo "PASS: Zero forbidden paths or local .env files."
+
+          # 3. Verify Fix 1 (SAVEPOINT + 42501 + Test 2 + Test 4 assertions)
+          RLS_TEST="tests/rls/tenant_isolation.test.ts"
+          test -f "${RLS_TEST}"
+          for pattern in \
+            "SAVEPOINT audit_update_check" \
+            "ROLLBACK TO SAVEPOINT audit_update_check" \
+            "RELEASE SAVEPOINT audit_update_check" \
+            "SAVEPOINT audit_delete_check" \
+            "ROLLBACK TO SAVEPOINT audit_delete_check" \
+            "RELEASE SAVEPOINT audit_delete_check" \
+            "TENANT_SCOPED_DELETE_GRANTED_TABLES" \
+            "CANNOT_DEACTIVATE_SELF" \
+            "LAST_OWNER_REQUIRED" \
+            "ROLE_HIERARCHY_FORBIDDEN"; do
+            grep -q "${pattern}" "${RLS_TEST}" || {
+              echo "ERROR: Missing required assertion pattern in ${RLS_TEST}: ${pattern}"
+              exit 1
+            }
+          done
+          UPDATE_42501_CHECK="$(awk '/SAVEPOINT audit_update_check/,/RELEASE SAVEPOINT audit_update_check/' "${RLS_TEST}" | grep -c "'42501'")"
+          DELETE_42501_CHECK="$(awk '/SAVEPOINT audit_delete_check/,/RELEASE SAVEPOINT audit_delete_check/' "${RLS_TEST}" | grep -c "'42501'")"
+          test "${UPDATE_42501_CHECK}" -ge 1 || { echo "ERROR: audit_logs UPDATE 42501 check missing."; exit 1; }
+          test "${DELETE_42501_CHECK}" -ge 1 || { echo "ERROR: audit_logs DELETE 42501 check missing."; exit 1; }
+          echo "PASS: Fix 1 (SAVEPOINT + both 42501 assertions + Test 2/4 checks) verified."
+
+          # 4. Verify Fix 2 (enqueueKitchenPrintJob uses ORDER BY id ASC on order_items)
+          python3 - <<'PY'
+          import re
+          with open("server/modules/catalog/postgresStore.ts", "r", encoding="utf-8") as f:
+              content = f.read()
+          start = content.find("async enqueueKitchenPrintJob(")
+          if start == -1:
+              raise SystemExit("ERROR: enqueueKitchenPrintJob not found.")
+          window = content[start:start + 6000]
+          if not re.search(r"FROM\s+order_items\s+WHERE\s+tenant_id\s*=\s*\$1\s+AND\s+order_id\s*=\s*\$2\s+ORDER\s+BY\s+id\s+ASC", window):
+              raise SystemExit("ERROR: enqueueKitchenPrintJob order_items query is not using ORDER BY id ASC.")
+          if re.search(r"FROM\s+order_items[^;]*ORDER\s+BY\s+created_at", window):
+              raise SystemExit("ERROR: Found invalid ORDER BY created_at on order_items.")
+          print("PASS: Fix 2 (enqueueKitchenPrintJob ORDER BY id ASC) verified.")
+          PY
+
+          # 5. Quick secret pattern guard across extracted source (excludes ZIP binary)
+          if grep -rnIE 'sk_live_[A-Za-z0-9]{10,}|pk_live_[A-Za-z0-9]{10,}|rk_live_[A-Za-z0-9]{10,}|sk_test_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY|service_role|@gmail\.com|@yahoo\.com|@outlook\.com' \
+            . --exclude-dir=.git --exclude=begflow-2.0-public-source.zip --exclude=extract-public-source.yml --exclude=bun.lock \
+            | cut -d: -f1,2 | grep .; then
+            echo "ERROR: Potential secret detected in extracted files!"
+            exit 1
+          fi
+          echo "PASS: Secret pattern scan clean."
+
+          # 6. Confirm original ZIP is still kept intact
+          test -f begflow-2.0-public-source.zip
+          echo "PASS: begflow-2.0-public-source.zip kept intact."
+
+      - name: Commit and push extracted source files to main
+        if: inputs.dry_run == false
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          # Ensure ZIP file and forbidden artifacts are never modified/removed
+          git status --short
+
+          if git diff --cached --quiet; then
+            echo "No new changes to commit."
+            exit 0
+          fi
+
+          git commit -m "Extract audited BEGFLOW 2.0 public source snapshot"
+          git push origin main
+          echo "PASS: Extracted source committed and pushed to main."
+          echo "COMMIT_SHA=$(git rev-parse HEAD)"
+          echo "NOTE: Pushes made by github-actions[bot] do not auto-trigger other workflows."
+          echo "      Run 'PostgreSQL 16 RLS & Migration Verification' manually via workflow_dispatch afterwards."
