@@ -33,9 +33,10 @@ export interface HealthReadinessResponse {
   status: 'ok' | 'degraded';
   database: {
     configured: boolean;
+    reachable: boolean;
     engine: 'postgresql';
-    mode: 'local_docker_option_a';
-    rlsTestsStatus: 'pending_local_docker_execution';
+    mode: 'postgresql' | 'not_configured';
+    rlsVerification: 'ci_verified';
   };
   payments: {
     provider: 'cashfree' | 'multi_provider';
