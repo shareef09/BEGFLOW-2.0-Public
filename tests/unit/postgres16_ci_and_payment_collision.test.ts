@@ -17,7 +17,7 @@ describe('BEGFLOW 2.0 — PostgreSQL 16 CI Workflow & Payment Collision Parity U
     assert.match(wf, /--health-cmd\s+"pg_isready/);
     assert.match(wf, /node-version:\s*22/);
     assert.match(wf, /npm install --no-audit --no-fund/);
-    assert.match(wf, /Expected exactly 18 migrations/);
+    assert.match(wf, /Expected exactly 19 migrations/);
     assert.match(wf, /for migration in "\$\{migrations\[@\]\}"/);
     assert.match(wf, /NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS/);
     assert.match(wf, /NOT rolbypassrls AND NOT rolinherit/);
