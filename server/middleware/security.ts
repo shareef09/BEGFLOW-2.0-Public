@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.ts';
+import { getAppPool, isDatabaseConfigured } from '../db/tenantContext.ts';
 
 declare global {
   namespace Express {
@@ -59,43 +60,111 @@ interface RateBucket {
   resetAt: number;
 }
 
+const memoryBuckets = new Map<string, RateBucket>();
+
+/** Hashes the limiter namespace and client address so raw IP addresses are never persisted. */
+export function createRateLimitKeyHash(namespace: string, clientAddress: string): string {
+  return crypto.createHash('sha256').update(namespace).update('\0').update(clientAddress).digest('hex');
+}
+
+function consumeMemoryRateLimit(key: string, now: number, windowMs: number): RateBucket {
+  const existing = memoryBuckets.get(key);
+  if (!existing || existing.resetAt <= now) {
+    const bucket = { count: 1, resetAt: now + windowMs };
+    memoryBuckets.set(key, bucket);
+    if (memoryBuckets.size > 10_000) {
+      for (const [storedKey, value] of memoryBuckets) {
+        if (value.resetAt <= now) memoryBuckets.delete(storedKey);
+      }
+    }
+    return bucket;
+  }
+  existing.count += 1;
+  return existing;
+}
+
 /**
- * Lightweight in-memory sliding-window rate limiter for Phase 1 foundation.
- * Note: For multi-instance Cloud Run production, back with shared store/edge WAF.
+ * Shared fixed-window limiter.
+ * PostgreSQL is the atomic shared store whenever DATABASE_URL is configured.
+ * Memory is retained only for isolated demos/tests with no database configured.
+ * A configured-but-unavailable database fails closed instead of silently weakening limits.
  */
-export function createRateLimiter(options: { windowMs: number; maxRequests: number }) {
-  const buckets = new Map<string, RateBucket>();
-
-  return (req: Request, res: Response, next: NextFunction): void => {
+export function createRateLimiter(options: {
+  windowMs: number;
+  maxRequests: number;
+  namespace?: string;
+}) {
+  const namespace = options.namespace ?? 'default';
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
-    const existing = buckets.get(key);
+    const clientAddress = req.ip || req.socket.remoteAddress || 'unknown';
+    const keyHash = createRateLimitKeyHash(namespace, clientAddress);
 
-    if (!existing || existing.resetAt <= now) {
-      buckets.set(key, { count: 1, resetAt: now + options.windowMs });
-      // Bound map growth opportunistically
-      if (buckets.size > 10_000) {
-        for (const [k, v] of buckets) {
-          if (v.resetAt <= now) buckets.delete(k);
+    try {
+      let count: number;
+      let resetAt: number;
+
+      if (isDatabaseConfigured()) {
+        const result = await getAppPool().query<{
+          request_count: number;
+          reset_at: Date;
+        }>(
+          `INSERT INTO rate_limit_buckets (key_hash, request_count, reset_at, updated_at)
+           VALUES ($1, 1, now() + ($2::bigint * interval '1 millisecond'), now())
+           ON CONFLICT (key_hash) DO UPDATE
+           SET request_count = CASE
+                 WHEN rate_limit_buckets.reset_at <= now() THEN 1
+                 ELSE rate_limit_buckets.request_count + 1
+               END,
+               reset_at = CASE
+                 WHEN rate_limit_buckets.reset_at <= now()
+                   THEN now() + ($2::bigint * interval '1 millisecond')
+                 ELSE rate_limit_buckets.reset_at
+               END,
+               updated_at = now()
+           RETURNING request_count, reset_at`,
+          [keyHash, options.windowMs],
+        );
+        count = Number(result.rows[0].request_count);
+        resetAt = new Date(result.rows[0].reset_at).getTime();
+
+        // Opportunistic bounded cleanup avoids an unbounded table without a scheduler.
+        if (Math.random() < 0.001) {
+          await getAppPool().query(
+            'DELETE FROM rate_limit_buckets WHERE reset_at < now() - interval \'1 hour\'',
+          );
         }
+      } else {
+        const bucket = consumeMemoryRateLimit(keyHash, now, options.windowMs);
+        count = bucket.count;
+        resetAt = bucket.resetAt;
+      }
+
+      if (count > options.maxRequests) {
+        res.setHeader('Retry-After', String(Math.max(1, Math.ceil((resetAt - Date.now()) / 1000))));
+        res.status(429).json({
+          error: {
+            code: 'RATE_LIMITED',
+            message: 'Too many requests. Please slow down and try again shortly.',
+            requestId: req.requestId,
+          },
+        });
+        return;
       }
       next();
-      return;
+    } catch (error) {
+      // Do not silently fall back to per-instance memory when shared storage was configured.
+      if (isDatabaseConfigured()) {
+        res.status(503).json({
+          error: {
+            code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+            message: 'Request protection is temporarily unavailable. Please retry shortly.',
+            requestId: req.requestId,
+          },
+        });
+        return;
+      }
+      next(error);
     }
-
-    existing.count += 1;
-    if (existing.count > options.maxRequests) {
-      res.setHeader('Retry-After', String(Math.ceil((existing.resetAt - now) / 1000)));
-      res.status(429).json({
-        error: {
-          code: 'RATE_LIMITED',
-          message: 'Too many requests. Please slow down and try again shortly.',
-          requestId: req.requestId,
-        },
-      });
-      return;
-    }
-
-    next();
   };
 }
