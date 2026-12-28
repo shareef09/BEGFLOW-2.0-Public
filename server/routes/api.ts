@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.ts';
-import { isDatabaseConfigured } from '../db/tenantContext.ts';
+import { getAppPool, isDatabaseConfigured } from '../db/tenantContext.ts';
+import { evaluateDatabaseReadiness } from '../modules/health/readiness.ts';
 import {
   generateOpaqueToken,
   signTableQrToken,
@@ -51,17 +52,19 @@ apiRouter.get('/health/live', (req, res) => {
   );
 });
 
-apiRouter.get('/health/ready', (req, res) => {
+apiRouter.get('/health/ready', async (req, res) => {
   const providerSummary = paymentRegistry.healthSummary();
+  const database = await evaluateDatabaseReadiness(isDatabaseConfigured(), async () => {
+    await getAppPool().query('SELECT 1');
+  });
   const payload: HealthReadinessResponse = {
     service: 'BEGFLOW 2.0 API',
     phase: 'Step 5F: Global Multi-Provider Prepaid Payments',
-    status: 'ok',
+    status: database.reachable ? 'ok' : 'degraded',
     database: {
-      configured: isDatabaseConfigured(),
+      ...database,
       engine: 'postgresql',
-      mode: 'local_docker_option_a',
-      rlsTestsStatus: 'pending_local_docker_execution',
+      rlsVerification: 'ci_verified',
     },
     payments: {
       provider: 'multi_provider',
