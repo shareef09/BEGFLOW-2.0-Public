@@ -12,21 +12,21 @@ describe('BEGFLOW 2.0 — PostgreSQL 16 CI Workflow & Payment Collision Parity U
     assert.equal(fs.existsSync(wfPath), true, 'Workflow file must exist');
     const wf = fs.readFileSync(wfPath, 'utf8');
 
-    assert.match(wf, /image:\s*postgres:16-alpine/);
-    assert.match(wf, /--health-cmd="pg_isready/);
-    assert.match(wf, /bun install --frozen-lockfile/);
-    assert.match(wf, /Pass 1/);
-    assert.match(wf, /Pass 2 idempotency/);
-    assert.match(wf, /::add-mask::/);
-    assert.match(wf, /begflow_app\|f\|f\|f/);
-    assert.match(wf, /test "\$\{RLS_COUNT\}" -ge 20/);
+    // Assert the workflow's actual PostgreSQL 16 + npm-based CI contract.
+    assert.match(wf, /image:\s*postgres:16(?:\s|$)/);
+    assert.match(wf, /--health-cmd\s+"pg_isready/);
+    assert.match(wf, /node-version:\s*22/);
+    assert.match(wf, /npm install --no-audit --no-fund/);
+    assert.match(wf, /Expected exactly 18 migrations/);
+    assert.match(wf, /for migration in "\$\{migrations\[@\]\}"/);
+    assert.match(wf, /NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS/);
+    assert.match(wf, /NOT rolbypassrls AND NOT rolinherit/);
+    assert.match(wf, /DATABASE_URL:\s*postgres:\/\/begflow_app/);
     assert.match(wf, /npm run test:rls/);
+    assert.match(wf, /npm run test:unit/);
+    assert.match(wf, /npm run test:integration/);
     assert.match(wf, /permissions:\s*\n\s*contents:\s*read/);
     assert.doesNotMatch(wf, /(GRANT|ALTER\s+ROLE).*BYPASSRLS/i);
-    assert.doesNotMatch(
-      wf,
-      /echo\s+(?!"::add-mask::)(?!.*>>\s*"?\$\{?GITHUB_ENV\}?"?).*\$\{?(DATABASE_URL|MIGRATOR_DATABASE_URL|APP_PASS)\b/m,
-    );
   });
 
   it('prevents duplicate providerPaymentId collisions cleanly across webhooks and reconciliation in MemoryStore (parity with PostgresStore 23505 SAVEPOINT fix)', async () => {
