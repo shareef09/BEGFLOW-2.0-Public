@@ -81,18 +81,22 @@ export function createPhase3Router(store: CatalogStore, options: Phase3RouterOpt
   const requireAuth = createRequireAuth(store);
 
   const loginLimiter = createRateLimiter({
+    namespace: 'auth-login-change-password',
     windowMs: 60_000,
     maxRequests: options.loginMaxRequests ?? 15,
   });
   const resetLimiter = createRateLimiter({
+    namespace: 'auth-password-reset',
     windowMs: 60_000,
     maxRequests: options.resetMaxRequests ?? 10,
   });
   const refreshLimiter = createRateLimiter({
+    namespace: 'auth-refresh',
     windowMs: 60_000,
     maxRequests: options.refreshMaxRequests ?? 30,
   });
   const invitePublicLimiter = createRateLimiter({
+    namespace: 'public-invites',
     windowMs: 60_000,
     maxRequests: options.inviteMaxRequests ?? 20,
   });
