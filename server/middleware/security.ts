@@ -60,9 +60,13 @@ interface RateBucket {
   resetAt: number;
 }
 
-/** Hashes the limiter namespace and client address so raw IP addresses are never persisted. */
-export function createRateLimitKeyHash(namespace: string, clientAddress: string): string {
-  return crypto.createHash('sha256').update(namespace).update('\0').update(clientAddress).digest('hex');
+/** HMAC prevents offline guessing of low-entropy client IP addresses from stored bucket keys. */
+export function createRateLimitKeyHash(
+  namespace: string,
+  clientAddress: string,
+  secret: string = env.rateLimitHmacSecret,
+): string {
+  return crypto.createHmac('sha256', secret).update(namespace).update('\0').update(clientAddress).digest('hex');
 }
 
 function consumeMemoryRateLimit(
@@ -136,7 +140,13 @@ export function createRateLimiter(options: {
         // Opportunistic bounded cleanup avoids an unbounded table without a scheduler.
         if (Math.random() < 0.001) {
           await getAppPool().query(
-            'DELETE FROM rate_limit_buckets WHERE reset_at < now() - interval \'1 hour\'',
+            `DELETE FROM rate_limit_buckets
+             WHERE ctid IN (
+               SELECT ctid FROM rate_limit_buckets
+               WHERE reset_at < now() - interval '1 hour'
+               ORDER BY reset_at ASC
+               LIMIT 500
+             )`,
           );
         }
       } else {
