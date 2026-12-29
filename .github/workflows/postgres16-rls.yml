@@ -8,6 +8,7 @@ on:
       - "db/migrations/**"
       - "tests/rls/**"
       - "tests/unit/**"
+      - "tests/integration/**"
       - "server/**"
       - "package.json"
       - "package-lock.json"
