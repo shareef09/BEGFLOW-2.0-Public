@@ -12,7 +12,9 @@
     "lint": "tsc --noEmit",
     "test:unit": "tsx --test tests/unit/*.test.ts",
     "test:integration": "tsx --test tests/integration/*.test.ts",
-    "test:rls": "tsx --test tests/rls/*.test.ts"
+    "test:rls": "tsx --test tests/rls/*.test.ts",
+    "backup:create": "tsx scripts/backup.ts create",
+    "backup:validate": "tsx scripts/backup.ts validate"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
