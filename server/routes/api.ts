@@ -78,11 +78,10 @@ apiRouter.get('/health/ready', async (req, res) => {
       architecture: 'local_print_bridge',
       transports: PRINTER_TRANSPORTS,
     },
-    // Backup ledger/configuration exists, but no executable backup/restore adapter is wired.
-    // Report this honestly so health checks cannot imply that backups are operational.
+    // Database backup creation and non-destructive validation are implemented; restore execution remains a separate controlled operation.
     backups: {
-      status: 'not_implemented',
-      configured: false,
+      status: env.backupConfigured ? 'configured' : 'not_configured',
+      configured: env.backupConfigured,
       mode: env.backupStorageProvider,
       cloudProviderCommitted: false,
     },
