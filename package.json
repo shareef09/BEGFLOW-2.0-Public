@@ -14,7 +14,8 @@
     "test:integration": "tsx --test tests/integration/*.test.ts",
     "test:rls": "tsx --test tests/rls/*.test.ts",
     "backup:create": "tsx scripts/backup.ts create",
-    "backup:validate": "tsx scripts/backup.ts validate"
+    "backup:validate": "tsx scripts/backup.ts validate",
+    "backup:restore": "tsx scripts/backup.ts restore"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
