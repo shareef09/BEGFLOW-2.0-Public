@@ -55,8 +55,8 @@ export interface HealthReadinessResponse {
     transports: readonly PrinterTransport[];
   };
   backups: {
-    status: 'not_implemented';
-    configured: false;
+    status: 'configured' | 'not_configured';
+    configured: boolean;
     mode: BackupStorageMode;
     cloudProviderCommitted: false;
   };
