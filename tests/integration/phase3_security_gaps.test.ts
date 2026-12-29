@@ -404,6 +404,7 @@ describe('BEGFLOW 2.0 — Phase 3 Security Gap Coverage (H1–H5, M2–M5)', () 
         DATABASE_URL: '',
         QR_SIGNING_SECRET: crypto.randomBytes(32).toString('base64url'),
         CSRF_SIGNING_SECRET: crypto.randomBytes(32).toString('base64url'),
+        RATE_LIMIT_HMAC_SECRET: crypto.randomBytes(32).toString('base64url'),
         CASHFREE_CLIENT_ID: '',
         CASHFREE_CLIENT_SECRET: '',
       },
