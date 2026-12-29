@@ -11,6 +11,7 @@ const envSchema = z.object({
   QR_SIGNING_SECRET: z.string().optional().default(''),
   QR_SIGNING_KEY_ID: z.string().min(1).max(16).default('v1'),
   CSRF_SIGNING_SECRET: z.string().optional().default(''),
+  RATE_LIMIT_HMAC_SECRET: z.string().optional().default(''),
   COOKIE_SECURE: z
     .string()
     .optional()
@@ -127,6 +128,7 @@ export const env = Object.freeze({
   qrSigningSecret: resolveSecret(raw.QR_SIGNING_SECRET, 'QR_SIGNING_SECRET'),
   qrSigningKeyId: raw.QR_SIGNING_KEY_ID,
   csrfSigningSecret: resolveSecret(raw.CSRF_SIGNING_SECRET, 'CSRF_SIGNING_SECRET'),
+  rateLimitHmacSecret: resolveSecret(raw.RATE_LIMIT_HMAC_SECRET, 'RATE_LIMIT_HMAC_SECRET'),
   cookieSecure: isProduction ? true : raw.COOKIE_SECURE,
   cashfree: Object.freeze({
     env: raw.CASHFREE_ENV,
