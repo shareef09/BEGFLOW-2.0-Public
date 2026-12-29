@@ -1,5 +1,5 @@
 -- BEGFLOW 2.0 — Migration 0019: Shared PostgreSQL rate-limit buckets
--- Keys are SHA-256 hashes of limiter namespace + client address; raw IPs are never stored.
+-- Keys are HMAC-SHA-256 digests of limiter namespace + client address; raw IPs are never stored.
 CREATE TABLE IF NOT EXISTS rate_limit_buckets (
   key_hash CHAR(64) PRIMARY KEY CHECK (key_hash ~ '^[a-f0-9]{64}$'),
   request_count INTEGER NOT NULL CHECK (request_count >= 1),
