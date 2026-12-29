@@ -53,6 +53,8 @@ const envSchema = z.object({
   PAYPAL_SUPPORTED_COUNTRIES: z.string().optional().default(''),
   PAYPAL_SUPPORTED_CURRENCIES: z.string().optional().default(''),
   BACKUP_STORAGE_PROVIDER: z.enum(['local_encrypted', 's3_compatible_tbd']).default('local_encrypted'),
+  BACKUP_LOCAL_DIR: z.string().optional().default(''),
+  BACKUP_ENCRYPTION_KEY: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -187,4 +189,7 @@ export const env = Object.freeze({
     webhookConfigured: Boolean(raw.PAYPAL_WEBHOOK_ID),
   }),
   backupStorageProvider: raw.BACKUP_STORAGE_PROVIDER,
+  backupLocalDir: raw.BACKUP_LOCAL_DIR.trim(),
+  backupEncryptionKey: raw.BACKUP_ENCRYPTION_KEY.trim(),
+  backupConfigured: raw.BACKUP_STORAGE_PROVIDER === 'local_encrypted' && Boolean(raw.BACKUP_LOCAL_DIR.trim()) && Boolean(raw.BACKUP_ENCRYPTION_KEY.trim()),
 });
